@@ -52,7 +52,7 @@ PAYMENT_CATEGORIES = ["Paid", "Partially Paid", "Pending"]
 TEXTS = {
     "EN": {
         "title": "Indigo Park Canada - Service PO Generator",
-        "subtitle": "Create, log, export PDF, and audit Purchase Orders for service calls",
+        "subtitle": "Create, log, export PDF/Excel, and audit Purchase Orders for service calls",
         "login_title": "🔐 Login to Indigo PO Portal",
         "username": "Username",
         "password": "Password",
@@ -88,9 +88,10 @@ TEXTS = {
         "select_po_delete": "Select PO Number to erase:",
         "delete_po_btn": "Erase Selected PO",
         "po_erased_msg": "Erased PO:",
-        "pdf_section": "📄 Download Readable PO PDF",
+        "export_section": "📄 Export & Download Options",
         "select_po_pdf": "Select PO Number for PDF:",
-        "download_pdf_btn": "📄 Download PDF",
+        "download_pdf_btn": "📄 Download Single PDF",
+        "download_excel_btn": "📊 Export Selected POs to Excel (.xlsx)",
         "smart_search_header": "Search PO Records",
         "smart_search_placeholder": "e.g., Find all POs for CMO 1851 or calls to Logic Control...",
         "smart_search_btn": "🔎 Run Search",
@@ -117,7 +118,7 @@ TEXTS = {
     },
     "FR": {
         "title": "Indigo Park Canada - Générateur de Bon de Commande",
-        "subtitle": "Créer, consigner, exporter en PDF et auditer les bons de commande",
+        "subtitle": "Créer, consigner, exporter en PDF/Excel et auditer les bons de commande",
         "login_title": "🔐 Connexion Portail PO Indigo",
         "username": "Nom d'utilisateur",
         "password": "Mot de passe",
@@ -153,9 +154,10 @@ TEXTS = {
         "select_po_delete": "Choisir le numéro de PO à effacer :",
         "delete_po_btn": "Effacer le PO sélectionné",
         "po_erased_msg": "PO effacé :",
-        "pdf_section": "📄 Télécharger le PO en PDF lisible",
+        "export_section": "📄 Options d'exportation et téléchargement",
         "select_po_pdf": "Choisir le numéro de PO pour le PDF :",
-        "download_pdf_btn": "📄 Télécharger PDF",
+        "download_pdf_btn": "📄 Télécharger un PDF",
+        "download_excel_btn": "📊 Exporter la sélection vers Excel (.xlsx)",
         "smart_search_header": "Rechercher dans les PO",
         "smart_search_placeholder": "ex: Trouve tous les PO du CMO 1851 ou les appels faits à Logic Control...",
         "smart_search_btn": "🔎 Lancer la recherche",
@@ -512,28 +514,43 @@ def build_language_mailto_url(po_data, lang_code):
     query = urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
     return f"mailto:{urllib.parse.quote(to_addr)}?{query}"
 
-def render_pdf_download_bar(df_source, pdf_label, select_label, key_prefix):
+def render_export_and_pdf_bar(df_source, select_label, key_prefix, group_name="Export"):
     po_list = df_source["PO Number"].dropna().astype(str).tolist()
-    if not po_list:
-        return
     st.markdown("---")
-    st.markdown(f"**{pdf_label}**")
-    c_pdf1, c_pdf2 = st.columns([3, 1])
-    with c_pdf1:
-        chosen_po = st.selectbox(select_label, po_list, key=f"{key_prefix}_select", label_visibility="collapsed")
-    row_match = df_source[df_source["PO Number"].astype(str) == chosen_po]
-    if not row_match.empty:
-        po_dict = row_match.iloc[0].to_dict()
-        pdf_bytes = generate_po_pdf_bytes(po_dict)
-        with c_pdf2:
-            st.download_button(
-                label=f"{TEXTS[st.session_state.get('lang', 'EN')]['download_pdf_btn']} ({chosen_po})",
-                data=pdf_bytes,
-                file_name=f"{chosen_po}.pdf",
-                mime="application/pdf",
-                key=f"{key_prefix}_btn",
-                use_container_width=True
-            )
+    st.markdown(f"**{TEXTS[st.session_state.get('lang', 'EN')]['export_section']}**")
+
+    col_ex1, col_ex2 = st.columns([1, 1])
+    with col_ex1:
+        excel_bytes = dataframe_to_excel_bytes(df_source)
+        today_tag = datetime.now().strftime("%Y%m%d")
+        clean_name = str(group_name).replace(" ", "_").replace("/", "_")
+        st.download_button(
+            label=TEXTS[st.session_state.get('lang', 'EN')]['download_excel_btn'],
+            data=excel_bytes,
+            file_name=f"Indigo_POs_{clean_name}_{today_tag}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key=f"{key_prefix}_excel_btn",
+            use_container_width=True
+        )
+
+    if po_list:
+        with col_ex2:
+            c_pdf1, c_pdf2 = st.columns([2, 1])
+            with c_pdf1:
+                chosen_po = st.selectbox(select_label, po_list, key=f"{key_prefix}_select", label_visibility="collapsed")
+            row_match = df_source[df_source["PO Number"].astype(str) == chosen_po]
+            if not row_match.empty:
+                po_dict = row_match.iloc[0].to_dict()
+                pdf_bytes = generate_po_pdf_bytes(po_dict)
+                with c_pdf2:
+                    st.download_button(
+                        label=f"{TEXTS[st.session_state.get('lang', 'EN')]['download_pdf_btn']} ({chosen_po})",
+                        data=pdf_bytes,
+                        file_name=f"{chosen_po}.pdf",
+                        mime="application/pdf",
+                        key=f"{key_prefix}_pdf_btn",
+                        use_container_width=True
+                    )
 
 # ==========================================
 # COST PARSER & DATA HELPERS
@@ -552,8 +569,9 @@ def parse_cost_input(raw_cost):
 
 def dataframe_to_excel_bytes(df):
     buf = io.BytesIO()
+    clean_df = sanitize_po_dataframe(df)
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        df.to_excel(writer, index=False, sheet_name="PO_Log")
+        clean_df.to_excel(writer, index=False, sheet_name="PO_Export")
     buf.seek(0)
     return buf.getvalue()
 
@@ -705,27 +723,45 @@ if st.session_state.user_role == "admin":
             search_q = st.text_input(t["search_label"], "")
             filtered_df = filter_po_dataframe(df, search_q)
 
+            df_pending = filtered_df[filtered_df["Payment Status"] == "Pending"]
+            df_partial = filtered_df[filtered_df["Payment Status"] == "Partially Paid"]
+            df_paid = filtered_df[filtered_df["Payment Status"] == "Paid"]
+
             g_pending, g_partial, g_paid = st.tabs([
-                f"⏳ Pending ({len(filtered_df[filtered_df['Payment Status'] == 'Pending'])})",
-                f"🌓 Partially Paid ({len(filtered_df[filtered_df['Payment Status'] == 'Partially Paid'])})",
-                f"✅ Paid ({len(filtered_df[filtered_df['Payment Status'] == 'Paid'])})"
+                f"⏳ Pending ({len(df_pending)})",
+                f"🌓 Partially Paid ({len(df_partial)})",
+                f"✅ Paid ({len(df_paid)})"
             ])
 
             with g_pending:
-                st.dataframe(
-                    filtered_df[filtered_df["Payment Status"] == "Pending"],
-                    use_container_width=True
-                )
+                st.dataframe(df_pending, use_container_width=True)
+                if not df_pending.empty:
+                    render_export_and_pdf_bar(
+                        df_pending,
+                        t["select_po_pdf"],
+                        "admin_pending_export",
+                        group_name="Pending"
+                    )
+
             with g_partial:
-                st.dataframe(
-                    filtered_df[filtered_df["Payment Status"] == "Partially Paid"],
-                    use_container_width=True
-                )
+                st.dataframe(df_partial, use_container_width=True)
+                if not df_partial.empty:
+                    render_export_and_pdf_bar(
+                        df_partial,
+                        t["select_po_pdf"],
+                        "admin_partial_export",
+                        group_name="Partially_Paid"
+                    )
+
             with g_paid:
-                st.dataframe(
-                    filtered_df[filtered_df["Payment Status"] == "Paid"],
-                    use_container_width=True
-                )
+                st.dataframe(df_paid, use_container_width=True)
+                if not df_paid.empty:
+                    render_export_and_pdf_bar(
+                        df_paid,
+                        t["select_po_pdf"],
+                        "admin_paid_export",
+                        group_name="Paid"
+                    )
 
             st.markdown("---")
             st.markdown("### Update PO, Bill Number & Category")
@@ -783,13 +819,6 @@ if st.session_state.user_role == "admin":
                                 save_po_data(df, f"Update {selected_po} -> {chosen_category}")
                                 st.success(f"Updated {selected_po} -> {chosen_category}")
                                 st.rerun()
-
-                render_pdf_download_bar(
-                    filtered_df if not filtered_df.empty else df,
-                    t["pdf_section"],
-                    t["select_po_pdf"],
-                    "admin_po_pdf"
-                )
 
     with tab_search:
         st.subheader(t["search_tab"])
@@ -993,9 +1022,9 @@ else:
                         st.success(f"{t['po_erased_msg']} {po_del}")
                         st.rerun()
 
-            render_pdf_download_bar(
+            render_export_and_pdf_bar(
                 user_filtered_df if not user_filtered_df.empty else owned_df,
-                t["pdf_section"],
                 t["select_po_pdf"],
-                "user_po_pdf"
+                "user_po_export",
+                group_name=f"User_{st.session_state.auth_user}"
             )
